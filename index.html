@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador SARSA - Aprendizaje por Refuerzo</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        gray: { 850: '#1f2937', 900: '#111827', 950: '#030712' },
+                        primary: '#3b82f6',
+                        success: '#10b981',
+                        warning: '#f59e0b',
+                        danger: '#ef4444'
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                        mono: ['Fira Code', 'ui-monospace', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&family=Inter:wght@300;400;500;600;700&display=swap');
+        
+        body { background-color: #030712; color: #e5e7eb; font-family: 'Inter', sans-serif; }
+        
+        /* Glass Panels */
+        .panel { background: rgba(17, 24, 39, 0.8); backdrop-filter: blur(10px); border: 1px solid rgba(55, 65, 81, 0.5); border-radius: 12px; }
+        .panel-header { font-size: 0.75rem; font-weight: 600; color: #9ca3af; letter-spacing: 0.05em; text-transform: uppercase; margin-bottom: 1rem; border-bottom: 1px solid #374151; padding-bottom: 0.5rem; }
+        
+        /* Grid del Entorno */
+        .maze-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; background: #1f2937; padding: 6px; border-radius: 10px; box-shadow: inset 0 2px 10px rgba(0,0,0,0.5); }
+        .cell { aspect-ratio: 1; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 22px; position: relative; transition: all 0.2s; background: #374151; }
+        .cell-wall { background: #111827; box-shadow: inset 0 2px 4px rgba(0,0,0,0.8); border: 1px solid #1f2937; }
+        .cell-taxi { background: #f59e0b; font-size: 26px; z-index: 10; animation: bounce 1s infinite alternate; box-shadow: 0 0 15px rgba(245, 158, 11, 0.4); border: 2px solid #fbbf24; }
+        .cell-pass { background: #3b82f6; box-shadow: 0 0 10px rgba(59, 130, 246, 0.3); border: 2px solid #60a5fa; }
+        .cell-goal { background: #10b981; box-shadow: 0 0 10px rgba(16, 185, 129, 0.3); border: 2px solid #34d399; }
+        .cell-visited { outline: 2px solid rgba(245, 158, 11, 0.5); outline-offset: -2px; }
+        
+        @keyframes bounce { from { transform: translateY(0px); } to { transform: translateY(-3px); } }
+
+        /* Q-Table */
+        .qtable-wrap { overflow-y: auto; max-height: 280px; scrollbar-width: thin; scrollbar-color: #4b5563 #111827; border-radius: 6px; border: 1px solid #374151; }
+        table { width: 100%; border-collapse: separate; border-spacing: 0; font-family: 'Fira Code', monospace; font-size: 11px; }
+        th { position: sticky; top: 0; background: #1f2937; padding: 8px; text-align: center; color: #d1d5db; border-bottom: 2px solid #374151; z-index: 10; font-weight: 600; }
+        td { padding: 6px; text-align: center; border-bottom: 1px solid #374151; transition: background 0.3s; }
+        tr:hover td { background: #374151; }
+        
+        .q-hi { color: #10b981; font-weight: bold; }
+        .q-lo { color: #ef4444; }
+        .q-mid { color: #9ca3af; }
+        .q-flash { background: rgba(245, 158, 11, 0.4) !important; color: white !important; font-weight: bold; transition: none; }
+        
+        /* Stats y Controles */
+        .stat-box { background: rgba(31, 41, 55, 0.5); border: 1px solid #374151; border-radius: 8px; padding: 12px; text-align: center; }
+        .btn { transition: all 0.2s; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+        .btn:hover { transform: translateY(-1px); filter: brightness(1.1); }
+        .btn:active { transform: translateY(1px); }
+        
+        /* Step Pills */
+        .step-pill { font-size: 10px; padding: 4px 12px; border-radius: 999px; border: 1px solid #4b5563; color: #9ca3af; transition: all 0.3s; font-weight: 500; }
+        .step-pill.active { background: #f59e0b; color: #fff; border-color: #f59e0b; box-shadow: 0 0 10px rgba(245, 158, 11, 0.4); transform: scale(1.05); }
+
+        /* Log */
+        .log-box { font-family: 'Fira Code', monospace; font-size: 11px; height: 120px; overflow-y: auto; scrollbar-width: thin; }
+        .log-reward { color: #34d399; }
+        .log-penalty { color: #f87171; }
+        .log-neutral { color: #d1d5db; }
+
+        /* Ecuación */
+        .eq-box { background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(59, 130, 246, 0.4); border-radius: 8px; font-family: 'Fira Code', monospace; }
+        .eq-hi { color: #f59e0b; font-weight: bold; }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-8 flex flex-col items-center">
+
+<div class="max-w-6xl w-full">
+    <!-- Cabecera -->
+    <header class="mb-6 border-b border-gray-800 pb-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+                <h1 class="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400 flex items-center gap-3">
+                    <i class="fa-solid fa-microchip text-blue-500"></i>
+                    Simulador SARSA <span class="bg-blue-500/20 text-blue-400 border border-blue-500/50 text-xs px-3 py-1 rounded-full uppercase tracking-widest font-bold ml-2">On-Policy</span>
+                </h1>
+                <p class="text-gray-400 mt-2 text-sm max-w-2xl">
+                    El agente aprende a recoger (🟦) y entregar (🟩) pasajeros en un laberinto 5x5. Actualiza su memoria (Q-Table) en tiempo real basándose en el ciclo: <strong>S</strong>tate, <strong>A</strong>ction, <strong>R</strong>eward, <strong>S</strong>tate', <strong>A</strong>ction'.
+                </p>
+            </div>
+            
+            <div class="flex gap-2">
+                <button id="btn-fast" onclick="fastTrain()" class="btn bg-purple-600 hover:bg-purple-500 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-lg shadow-purple-900/50">
+                    <i class="fa-solid fa-bolt"></i> Entrenar +100 Ep
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Fila de Estadísticas -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        <div class="stat-box">
+            <div class="text-3xl font-bold text-white" id="s-ep">0</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wider mt-1">Episodio</div>
+        </div>
+        <div class="stat-box">
+            <div class="text-3xl font-bold text-white" id="s-step">0</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wider mt-1">Pasos Totales</div>
+        </div>
+        <div class="stat-box">
+            <div class="text-3xl font-bold text-emerald-400" id="s-rew">0</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wider mt-1">Reward Acumulado</div>
+        </div>
+        <div class="stat-box relative overflow-hidden">
+            <div class="text-3xl font-bold text-warning" id="s-eps">1.00</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wider mt-1">Epsilon (ε)</div>
+            <div class="absolute bottom-0 left-0 w-full h-1 bg-gray-700">
+                <div class="h-full bg-warning transition-all duration-300" id="eps-bar" style="width: 100%"></div>
+            </div>
+            <div class="absolute top-2 right-2 text-[9px] text-gray-500">decay ×0.99</div>
+        </div>
+    </div>
+
+    <!-- Layout Principal -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- Columna Izquierda: Entorno y Controles -->
+        <div class="lg:col-span-5 flex flex-col gap-6">
+            
+            <!-- Controles -->
+            <div class="panel p-4 flex flex-wrap gap-3 items-center justify-between">
+                <div class="flex gap-2">
+                    <button id="btn-step" onclick="stepOnce()" class="btn bg-gray-700 hover:bg-gray-600 border border-gray-600 text-white px-4 py-2 rounded-lg text-sm font-medium">
+                        <i class="fa-solid fa-forward-step"></i> Paso
+                    </button>
+                    <button id="btn-run" onclick="toggleRun()" class="btn bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2 rounded-lg text-sm font-medium shadow-lg shadow-emerald-900/50 w-28">
+                        <i id="run-icon" class="fa-solid fa-play"></i> <span id="run-label">Iniciar</span>
+                    </button>
+                    <button onclick="resetSim()" class="btn bg-red-900/40 hover:bg-red-800 border border-red-800/50 text-red-200 px-4 py-2 rounded-lg text-sm font-medium">
+                        <i class="fa-solid fa-rotate-right"></i>
+                    </button>
+                </div>
+                
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-gauge-high text-gray-500 text-xs"></i>
+                    <input type="range" min="1" max="5" value="3" id="speed-sl" class="w-20 accent-emerald-500">
+                    <span id="speed-out" class="text-xs font-mono bg-gray-800 px-2 py-1 rounded text-gray-300 w-8 text-center">3x</span>
+                </div>
+            </div>
+
+            <!-- Grid -->
+            <div class="panel p-5">
+                <div class="panel-header flex justify-between">
+                    <span>Entorno 5x5</span>
+                    <span class="text-warning"><i class="fa-solid fa-star"></i> Visitado</span>
+                </div>
+                <div class="maze-grid mb-4" id="grid"></div>
+                <div class="flex justify-between text-xs text-gray-400 bg-gray-900/50 p-2 rounded border border-gray-800">
+                    <span class="flex items-center gap-1"><span class="text-lg">🚕</span> Taxi</span>
+                    <span class="flex items-center gap-1"><span class="text-lg">🟦</span> Pasajero</span>
+                    <span class="flex items-center gap-1"><span class="text-lg">🟩</span> Destino</span>
+                    <span class="flex items-center gap-1"><span class="text-lg">⬛</span> Pared</span>
+                </div>
+            </div>
+
+            <!-- Consola de Logs -->
+            <div class="panel p-4">
+                <div class="panel-header"><i class="fa-solid fa-terminal mr-2"></i>Registro de Acciones</div>
+                <div class="log-box flex flex-col gap-1" id="log-box"></div>
+            </div>
+
+        </div>
+
+        <!-- Columna Derecha: Algoritmo y Q-Table -->
+        <div class="lg:col-span-7 flex flex-col gap-6">
+            
+            <!-- Didáctica SARSA -->
+            <div class="panel p-5">
+                <div class="panel-header text-blue-400 border-b-blue-900"><i class="fa-solid fa-graduation-cap mr-2"></i>Ciclo de Aprendizaje SARSA</div>
+                
+                <!-- Indicadores de Paso (Pills) -->
+                <div class="flex flex-wrap gap-2 mb-4 justify-center" id="step-indicators">
+                    <div class="step-pill active" id="sp-s">S: Estado</div>
+                    <div class="step-pill" id="sp-a">A: Acción</div>
+                    <div class="step-pill" id="sp-r">R: Reward</div>
+                    <div class="step-pill" id="sp-s2">S': Nuevo Estado</div>
+                    <div class="step-pill" id="sp-a2">A': Próxima Acción</div>
+                    <div class="step-pill" id="sp-u">Actualizar Q</div>
+                </div>
+
+                <!-- Ecuación Matemática Interactiva -->
+                <div class="eq-box p-4 text-sm" id="eq-box">
+                    <div class="text-gray-400 mb-2 font-sans text-xs">Fórmula General:</div>
+                    <div class="text-center text-base mb-3 text-blue-200">
+                        Q(s,a) &larr; Q(s,a) + &alpha; &middot; [ r + &gamma; &middot; <span class="eq-hi">Q(s',a')</span> &minus; Q(s,a) ]
+                    </div>
+                    <div class="text-gray-400 mt-2 font-sans text-[10px] text-center border-t border-gray-800 pt-2">
+                        * a' es la acción REAL que el agente tomará en el siguiente paso (elegida con política ε-greedy), a diferencia de Q-Learning que asume el máximo teórico.
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tabla Q -->
+            <div class="panel p-5 flex-1 flex flex-col">
+                <div class="panel-header flex justify-between items-center">
+                    <span>Memoria: Q-Table (Muestra de 14 Estados)</span>
+                    <div class="text-[10px] bg-gray-800 px-2 py-1 rounded">
+                        <span class="text-emerald-400 font-bold">Verde</span>: Mejor | <span class="text-red-400">Rojo</span>: Peor
+                    </div>
+                </div>
+                
+                <div class="qtable-wrap flex-1 bg-gray-900/50">
+                    <table id="qtable">
+                        <thead>
+                            <tr>
+                                <th class="w-1/5 border-r border-gray-700">Estado (f,c)</th>
+                                <th class="w-1/5"><i class="fa-solid fa-arrow-up text-gray-500 mr-1"></i>Norte</th>
+                                <th class="w-1/5"><i class="fa-solid fa-arrow-down text-gray-500 mr-1"></i>Sur</th>
+                                <th class="w-1/5"><i class="fa-solid fa-arrow-right text-gray-500 mr-1"></i>Este</th>
+                                <th class="w-1/5"><i class="fa-solid fa-arrow-left text-gray-500 mr-1"></i>Oeste</th>
+                            </tr>
+                        </thead>
+                        <tbody id="qtbody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script>
+/**
+ * LÓGICA DEL SIMULADOR SARSA
+ */
+const ROWS = 5, COLS = 5;
+const WALLS = [[1, 1], [1, 3], [2, 0], [2, 4], [3, 2]];
+const PASS_POS = [0, 4];
+const GOAL_POS = [4, 0];
+const ACTIONS = [[-1, 0], [1, 0], [0, 1], [0, -1]]; // N, S, E, W
+const ACT_NAMES = ['Norte ↑', 'Sur ↓', 'Este →', 'Oeste ←'];
+const ACT_SHORT = ['N', 'S', 'E', 'O'];
+
+// Hiperparámetros
+const ALPHA = 0.1;
+const GAMMA = 0.99;
+const EPS_DECAY = 0.99;
+
+// Variables de Estado
+let Q = {};
+let epsilon = 1.0;
+let episode = 0, totalSteps = 0, totalReward = 0;
+let taxiR = 2, taxiC = 2, hasPassenger = false;
+let curS, curA;
+let visited = new Set();
+let running = false, timer = null;
+
+// Helpers del Entorno
+function isWall(r, c) { return WALLS.some(w => w[0] === r && w[1] === c); }
+function stateId(r, c, hasPass) { return `${r},${c},${hasPass ? 1 : 0}`; }
+function stateLabel(r, c, hp) { return `(${r},${c}) ${hp ? '👤' : '  '}`; }
+
+// Gestión de la Q-Table
+function getQ(s, a) { if (!Q[s]) Q[s] = [0, 0, 0, 0]; return Q[s][a]; }
+function setQ(s, a, v) { if (!Q[s]) Q[s] = [0, 0, 0, 0]; Q[s][a] = v; }
+
+function chooseAction(s) {
+    if (Math.random() < epsilon) {
+        return Math.floor(Math.random() * 4); // Exploración aleatoria
+    }
+    let qs = Q[s] || [0, 0, 0, 0];
+    let maxVal = Math.max(...qs);
+    // Extraer todos los índices que tienen el valor máximo para desempatar aleatoriamente
+    let bestActions = qs.map((v, i) => v === maxVal ? i : -1).filter(i => i !== -1);
+    return bestActions[Math.floor(Math.random() * bestActions.length)]; // Explotación
+}
+
+function resetSim() {
+    Q = {}; epsilon = 1.0; episode = 0; totalSteps = 0; totalReward = 0;
+    resetEnvironment();
+    stopRun();
+    setStepIndicator(0);
+    updateStats(); 
+    updateGrid(); 
+    renderQTable();
+    
+    document.getElementById('log-box').innerHTML = '';
+    log('Sistema inicializado. Memoria limpia.', 'log-neutral');
+    resetEquation();
+}
+
+function resetEnvironment() {
+    taxiR = 2; taxiC = 2; hasPassenger = false;
+    visited = new Set();
+    curS = stateId(taxiR, taxiC, hasPassenger);
+    curA = chooseAction(curS);
+}
+
+// UI: Resaltar los "Pills" del proceso SARSA
+function setStepIndicator(stepIndex) {
+    const ids = ['sp-s', 'sp-a', 'sp-r', 'sp-s2', 'sp-a2', 'sp-u'];
+    ids.forEach((id, j) => {
+        document.getElementById(id).classList.toggle('active', j === stepIndex);
+    });
+}
+
+function resetEquation() {
+    document.getElementById('eq-box').innerHTML = `
+        <div class="text-gray-400 mb-2 font-sans text-xs">Fórmula General:</div>
+        <div class="text-center text-base mb-3 text-blue-200">
+            Q(s,a) &larr; Q(s,a) + &alpha; &middot; [ r + &gamma; &middot; <span class="eq-hi">Q(s',a')</span> &minus; Q(s,a) ]
+        </div>
+        <div class="text-gray-400 mt-2 font-sans text-[10px] text-center border-t border-gray-800 pt-2">
+            * a' es la acción REAL que tomará. Presiona "Paso" para ver los cálculos en vivo.
+        </div>
+    `;
+}
+
+// Motor Principal (Un paso de SARSA)
+function stepOnce() {
+    const nr = taxiR + ACTIONS[curA][0];
+    const nc = taxiC + ACTIONS[curA][1];
+    let reward = -1; // Costo por paso
+    let done = false;
+    let msg = '';
+
+    // 1. Ejecutar Acción y Evaluar Reward
+    if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS || isWall(nr, nc)) {
+        reward = -5; // Choque fuerte
+        msg = `Chocó pared (${ACT_SHORT[curA]}) &rarr; R: ${reward}`;
+        setStepIndicator(2);
+    } else {
+        taxiR = nr; taxiC = nc;
+        visited.add(`${taxiR},${taxiC}`);
+        
+        if (!hasPassenger && taxiR === PASS_POS[0] && taxiC === PASS_POS[1]) {
+            hasPassenger = true; 
+            reward = 10; 
+            msg = `¡Pasajero recogido! &rarr; R: ${reward}`;
+        } else if (hasPassenger && taxiR === GOAL_POS[0] && taxiC === GOAL_POS[1]) {
+            reward = 30; 
+            done = true; 
+            msg = `¡Destino alcanzado! &rarr; R: ${reward} ✓`;
+        } else {
+            msg = `Movimiento a (${taxiR},${taxiC}) &rarr; R: ${reward}`;
+        }
+        setStepIndicator(2);
+    }
+
+    totalSteps++; 
+    totalReward += reward;
+
+    // 2. Observar Nuevo Estado S' y Elegir A' (ON-POLICY)
+    const newS = stateId(taxiR, taxiC, hasPassenger);
+    const newA = chooseAction(newS);
+    setStepIndicator(3); 
+    
+    // Simulación visual de "pensamiento"
+    setTimeout(() => {
+        if(running) setStepIndicator(4);
+    }, running ? 50 : 100);
+
+    // 3. Aplicar Ecuación SARSA
+    const oldQ = getQ(curS, curA);
+    const targetQ = done ? reward : reward + GAMMA * getQ(newS, newA);
+    const newQ = oldQ + ALPHA * (targetQ - oldQ);
+    
+    setQ(curS, curA, newQ);
+
+    const flashS = curS, flashA = curA;
+    
+    // 4. Actualizar Interfaz con los resultados
+    setTimeout(() => {
+        setStepIndicator(5);
+        flashCell(flashS, flashA);
+        renderQTable();
+        
+        // Ecuación en vivo
+        const sLabel = stateLabel(...flashS.split(',').map(Number));
+        document.getElementById('eq-box').innerHTML = `
+            <div class="text-emerald-400 mb-2 font-sans text-xs">Cálculo en vivo:</div>
+            <div class="text-center text-sm mb-3 text-white">
+                Q(<b>${sLabel}</b>, ${ACT_SHORT[flashA]}) &larr; ${oldQ.toFixed(2)} + ${ALPHA} &middot; [ ${reward} + ${GAMMA} &middot; <span class="eq-hi">${done ? 0 : getQ(newS, newA).toFixed(2)}</span> &minus; ${oldQ.toFixed(2)} ]
+            </div>
+            <div class="text-center text-base font-bold text-emerald-400 bg-gray-900 py-1 rounded border border-gray-700">
+                Resultado = ${newQ.toFixed(3)}
+            </div>
+        `;
+    }, running ? 100 : 200);
+
+    // Logs
+    let logType = 'log-neutral';
+    if (reward > 0) logType = 'log-reward';
+    if (reward <= -2) logType = 'log-penalty';
+    log(`[Paso ${totalSteps}] ${msg}`, logType);
+
+    // 5. Preparar siguiente ciclo
+    if (done || totalSteps > (episode + 1) * 150) { // Timeout si se atasca
+        episode++;
+        epsilon = Math.max(0.01, epsilon * EPS_DECAY);
+        
+        if(!done) log(`Episodio ${episode} terminado por límite de pasos.`, 'log-penalty');
+        else log(`=== Episodio ${episode} Completado con Éxito ===`, 'log-reward text-lg font-bold');
+        
+        resetEnvironment();
+        setStepIndicator(0);
+    } else {
+        // En SARSA, la siguiente acción ya fue elegida (A') y se convierte en A
+        curS = newS; 
+        curA = newA;
+        setTimeout(() => { if(!running) setStepIndicator(0); }, 400);
+    }
+    
+    updateStats(); 
+    updateGrid();
+}
+
+function flashCell(s, a) {
+    const id = `qt-${s.replace(/,/g, '-')}-${a}`;
+    const el = document.getElementById(id);
+    if (el) {
+        el.classList.add('q-flash');
+        setTimeout(() => el.classList.remove('q-flash'), 400);
+    }
+}
+
+// Controles de Ejecución Continua
+function toggleRun() {
+    running = !running;
+    const btnIcon = document.getElementById('run-icon');
+    const btnLabel = document.getElementById('run-label');
+    const runBtn = document.getElementById('btn-run');
+    
+    if (running) {
+        btnIcon.className = 'fa-solid fa-pause';
+        btnLabel.textContent = 'Pausar';
+        runBtn.classList.replace('bg-emerald-600', 'bg-warning');
+        runBtn.classList.replace('hover:bg-emerald-500', 'hover:bg-amber-400');
+        runLoop();
+    } else {
+        stopRun();
+    }
+}
+
+function stopRun() {
+    running = false;
+    clearTimeout(timer);
+    const runBtn = document.getElementById('btn-run');
+    document.getElementById('run-icon').className = 'fa-solid fa-play';
+    document.getElementById('run-label').textContent = 'Iniciar';
+    runBtn.classList.replace('bg-warning', 'bg-emerald-600');
+    runBtn.classList.replace('hover:bg-amber-400', 'hover:bg-emerald-500');
+}
+
+function runLoop() {
+    if (!running) return;
+    stepOnce();
+    const speeds = [800, 400, 150, 50, 0]; // ms
+    const sp = parseInt(document.getElementById('speed-sl').value);
+    const delay = speeds[sp - 1];
+    
+    if (delay === 0) {
+        for(let i=0; i<3 && running; i++) stepOnce(); // Hyper speed
+        timer = setTimeout(runLoop, 20);
+    } else {
+        timer = setTimeout(runLoop, delay);
+    }
+}
+
+function fastTrain() {
+    const targetEp = episode + 100;
+    const wasRunning = running;
+    if(wasRunning) stopRun();
+    
+    log(`Entrenando 100 episodios en segundo plano...`, 'text-purple-400 font-bold');
+    
+    // Entrenar sin actualizar UI para máxima velocidad
+    while(episode < targetEp) {
+        const nr = taxiR + ACTIONS[curA][0];
+        const nc = taxiC + ACTIONS[curA][1];
+        let reward = -1; let done = false;
+
+        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS || isWall(nr, nc)) {
+            reward = -5;
+        } else {
+            taxiR = nr; taxiC = nc;
+            if (!hasPassenger && taxiR === PASS_POS[0] && taxiC === PASS_POS[1]) {
+                hasPassenger = true; reward = 10;
+            } else if (hasPassenger && taxiR === GOAL_POS[0] && taxiC === GOAL_POS[1]) {
+                reward = 30; done = true;
+            }
+        }
+        totalSteps++; totalReward += reward;
+
+        const newS = stateId(taxiR, taxiC, hasPassenger);
+        const newA = chooseAction(newS);
+        const oldQ = getQ(curS, curA);
+        const targetQ = done ? reward : reward + GAMMA * getQ(newS, newA);
+        setQ(curS, curA, oldQ + ALPHA * (targetQ - oldQ));
+
+        if (done || totalSteps > (episode + 1) * 150) {
+            episode++; epsilon = Math.max(0.01, epsilon * EPS_DECAY);
+            resetEnvironment();
+        } else {
+            curS = newS; curA = newA;
+        }
+    }
+    
+    log(`Entrenamiento rápido completado. Episodio actual: ${episode}`, 'text-purple-400 font-bold');
+    updateStats(); updateGrid(); renderQTable(); resetEquation();
+}
+
+// UI Updates
+function updateStats() {
+    document.getElementById('s-ep').textContent = episode;
+    document.getElementById('s-step').textContent = totalSteps;
+    document.getElementById('s-rew').textContent = totalReward.toFixed(0);
+    document.getElementById('s-eps').textContent = epsilon.toFixed(2);
+    document.getElementById('eps-bar').style.width = (epsilon * 100) + '%';
+}
+
+function updateGrid() {
+    const g = document.getElementById('grid');
+    g.innerHTML = '';
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            const d = document.createElement('div');
+            let content = '';
+            
+            if (isWall(r, c)) { d.className = 'cell cell-wall'; content = '⬛'; }
+            else if (r === taxiR && c === taxiC) { d.className = 'cell cell-taxi'; content = '🚕'; }
+            else if (!hasPassenger && r === PASS_POS[0] && c === PASS_POS[1]) { d.className = 'cell cell-pass'; content = '🟦'; }
+            else if (r === GOAL_POS[0] && c === GOAL_POS[1]) { d.className = 'cell cell-goal'; content = '🟩'; }
+            else {
+                d.className = 'cell';
+                if (visited.has(`${r},${c}`)) d.classList.add('cell-visited');
+            }
+            d.textContent = content;
+            g.appendChild(d);
+        }
+    }
+}
+
+function renderQTable() {
+    // Generar estados lógicos para mostrar
+    const allStates = [];
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            if (!isWall(r, c)) {
+                allStates.push([r, c, 0]); // Sin Pasajero
+                if(!(r === GOAL_POS[0] && c === GOAL_POS[1])) allStates.push([r, c, 1]); // Con Pasajero
+            }
+        }
+    }
+    
+    // Mostrar los primeros 14 para mantener la tabla limpia (priorizando los iniciales)
+    const rows = allStates.slice(0, 14);
+    const tb = document.getElementById('qtbody');
+    tb.innerHTML = '';
+    
+    rows.forEach(([r, c, hp]) => {
+        const s = stateId(r, c, hp === 1);
+        const qs = Q[s] || [0, 0, 0, 0];
+        const maxQ = Math.max(...qs);
+        const minQ = Math.min(...qs);
+        
+        const tr = document.createElement('tr');
+        let html = `<td class="font-bold text-gray-400 border-r border-gray-700 bg-gray-800/50">${stateLabel(r, c, hp === 1)}</td>`;
+        
+        qs.forEach((v, i) => {
+            let cls = 'q-mid';
+            if (v !== 0) {
+                if (v === maxQ) cls = 'q-hi';
+                else if (v === minQ) cls = 'q-lo';
+            }
+            html += `<td class="${cls}" id="qt-${s.replace(/,/g, '-')}-${i}">${v.toFixed(2)}</td>`;
+        });
+        
+        tr.innerHTML = html;
+        tb.appendChild(tr);
+    });
+}
+
+function log(msg, styleClass = 'log-neutral') {
+    const b = document.getElementById('log-box');
+    const d = document.createElement('div');
+    d.className = styleClass;
+    d.innerHTML = `<span class="text-gray-600 mr-2">></span>${msg}`;
+    b.appendChild(d);
+    b.scrollTop = b.scrollHeight;
+    
+    if (b.children.length > 50) b.removeChild(b.firstChild);
+}
+
+// Event Listeners
+document.getElementById('speed-sl').addEventListener('input', function() {
+    document.getElementById('speed-out').textContent = this.value + 'x';
+});
+
+// Inicialización
+resetSim();
+</script>
+</body>
+</html>
